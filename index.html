@@ -140,7 +140,7 @@
   /* ===== CONFIGURAZIONE PAGINA ESTERNA =====
      Quando la pagina è ospitata fuori da Apps Script, le chiamate google.script.run
      vengono inviate all'URL /exec della web app. Dentro Apps Script non cambia nulla. */
- const API_URL = "https://script.google.com/macros/s/AKfycbxDSpN8ynaYO6GpO9eFGdunQhuc4ou726mdqqDNDzM6V2DJBZO8O1DFTb8ZjZ4JSiW0/exec";   // es. https://script.google.com/macros/s/XXXX/exec
+  const API_URL = "https://script.google.com/macros/s/AKfycbxDSpN8ynaYO6GpO9eFGdunQhuc4ou726mdqqDNDzM6V2DJBZO8O1DFTb8ZjZ4JSiW0/exec";   // es. https://script.google.com/macros/s/XXXX/exec
   const API_KEY = "RimVesSoft26.";                        // uguale alla proprietà script API_KEY (facoltativa)
 
   (function () {
@@ -176,7 +176,8 @@
   let quaggaRunning = false; // stato Quagga live
   const VALID_SEDI = new Set(["2","3"]); // Vomero=2, Epomeo=3
   // Forza la modalità "scatta foto e decodifica" su tutti gli iOS (consigliato)
-const FORCE_IOS_PHOTO = true;
+// iPhone: foto solo dentro Apps Script; fuori usa la fotocamera live (iOS 14.3+)
+const FORCE_IOS_PHOTO = /googleusercontent\.com$/.test(location.hostname);
 // Modalità foto su TUTTI i dispositivi solo quando la pagina gira dentro Apps Script
 // (che blocca la fotocamera live). Ospitata fuori, Android/PC usano la scansione live.
 const FORCE_PHOTO_ALL = /googleusercontent\.com$/.test(location.hostname);
@@ -682,54 +683,72 @@ const FORCE_PHOTO_ALL = /googleusercontent\.com$/.test(location.hostname);
   }
 
   /* ----------------- SCANNER (iOS12 foto • iOS>=16 Quagga→Detector→html5 • altri html5) ----------------- */
+/* Scatta una foto con la fotocamera del telefono e decodifica il codice */
+function avviaFoto() {
+  const input = ensureLegacyInput();
+  input.value = "";
+  input.onchange = async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+
+    const infoDiv = document.getElementById("info");
+    if (infoDiv) { infoDiv.style.display = "block"; infoDiv.textContent = "🔎 Decodifica in corso..."; }
+
+    try {
+      const barcode = await decodificaFoto(file);
+      if (!barcode) {
+        if (codiceIncerto) {
+          document.getElementById("barcode").value = codiceIncerto;
+          alert("⚠️ Codice letto ma non sicuro: " + codiceIncerto +
+                "\nControlla che corrisponda all'etichetta, correggilo se serve e premi 🔍 Cerca.");
+          return;
+        }
+        throw new Error("no decode");
+      }
+      document.getElementById("barcode").value = barcode;
+
+      // avvia SOLO la ricerca (niente focus/select)
+      setTimeout(() => { if (typeof cerca === "function") cerca(); }, 100);
+
+      // pulizia eventuale preview
+      document.getElementById("reader").innerHTML = "";
+    } catch (e) {
+      alert("❌ Non riesco a leggere il codice dalla foto. Riprova con più luce, codice centrato e a fuoco." +
+            "\n\n[" + diagnostica.join(" | ") + (e && e.message && e.message !== "no decode" ? " | " + e.message : "") + "]");
+    } finally {
+      if (infoDiv) infoDiv.textContent = "";
+    }
+  };
+
+  // Apri direttamente la fotocamera posteriore nativa
+  input.click();
+}
+
+// Mostra un pulsante per passare alla foto se la fotocamera live non parte
+function mostraPulsanteFoto(messaggio) {
+  const box = document.getElementById("reader");
+  box.innerHTML = "";
+  const p = document.createElement("p");
+  p.style.cssText = "font-size:32px;color:#c00;";
+  p.textContent = messaggio;
+  const btn = document.createElement("button");
+  btn.textContent = "📸 Scatta una foto del codice";
+  btn.onclick = () => { box.innerHTML = ""; avviaFoto(); };
+  box.appendChild(p); box.appendChild(btn);
+}
+
 async function avviaScanner() {
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
                 (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const liveDisponibile = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
-  // --- Percorso FOTO: iOS e, con FORCE_PHOTO_ALL, anche Android/PC ---
-  // (Apps Script blocca la fotocamera "live" nel suo iframe: la foto invece funziona)
-  if (FORCE_PHOTO_ALL || (isIOS && (isOldIOS() || FORCE_IOS_PHOTO))) {
-    const input = ensureLegacyInput();
-    input.value = "";
-    input.onchange = async () => {
-      const file = input.files && input.files[0];
-      if (!file) return;
-
-      const infoDiv = document.getElementById("info");
-      if (infoDiv) { infoDiv.style.display = "block"; infoDiv.textContent = "🔎 Decodifica in corso..."; }
-
-      try {
-        const barcode = await decodificaFoto(file);
-        if (!barcode) {
-          if (codiceIncerto) {
-            document.getElementById("barcode").value = codiceIncerto;
-            alert("⚠️ Codice letto ma non sicuro: " + codiceIncerto +
-                  "\nControlla che corrisponda all'etichetta, correggilo se serve e premi 🔍 Cerca.");
-            return;
-          }
-          throw new Error("no decode");
-        }
-        document.getElementById("barcode").value = barcode;
-
-        // avvia SOLO la ricerca (niente focus/select)
-        setTimeout(() => { if (typeof cerca === "function") cerca(); }, 100);
-
-        // pulizia eventuale preview
-        document.getElementById("reader").innerHTML = "";
-      } catch (e) {
-        alert("❌ Non riesco a leggere il codice dalla foto. Riprova con più luce, codice centrato e a fuoco." +
-              "\n\n[" + diagnostica.join(" | ") + (e && e.message && e.message !== "no decode" ? " | " + e.message : "") + "]");
-      } finally {
-        if (infoDiv) infoDiv.textContent = "";
-      }
-    };
-
-    // Apri direttamente la fotocamera posteriore nativa
-    input.click();
+  // --- Percorso FOTO: dentro Apps Script, iPhone vecchi, o browser senza fotocamera live ---
+  if (FORCE_PHOTO_ALL || !liveDisponibile || (isIOS && (isOldIOS() || FORCE_IOS_PHOTO))) {
+    avviaFoto();
     return;
   }
 
-  // --- Altri dispositivi (Android/desktop): live con html5-qrcode ---
+  // --- Fotocamera live con html5-qrcode (Android, PC, iPhone fuori da Apps Script) ---
   await stopScanner();
   const creaReaderLive = () => new Html5Qrcode("reader", {
     formatsToSupport: [
@@ -773,7 +792,9 @@ async function avviaScanner() {
     // scegli esplicitamente posteriore
     try { const t = await navigator.mediaDevices.getUserMedia({ video: true }); t.getTracks().forEach(x=>x.stop()); } catch(_){}
     const devices = await Html5Qrcode.getCameras();
-    let backCam = devices && devices.find(d => (d.label || "").toLowerCase().match(/back|rear|environment/));
+    // su iPhone si lascia scegliere al sistema (evita la grandangolare, che non mette a fuoco da vicino)
+    let backCam = isIOS ? null :
+      (devices && devices.find(d => (d.label || "").toLowerCase().match(/back|rear|environment|posteriore/)));
     // risoluzione alta + messa a fuoco continua: aiuta con etichette stampate male
     const camSel = backCam ? { deviceId: { exact: backCam.id } } : { facingMode: "environment" };
     const configAlta = Object.assign({}, config, {
@@ -802,6 +823,9 @@ async function avviaScanner() {
       const pp = document.permissionsPolicy || document.featurePolicy;
       if (pp && typeof pp.allowsFeature === "function") iframeBloccato = !pp.allowsFeature("camera");
     } catch (_) {}
+
+    // in ogni caso offri l'alternativa della foto (non richiede permessi)
+    setTimeout(() => mostraPulsanteFoto("La fotocamera live non è disponibile: puoi scattare una foto del codice."), 0);
 
     if (iframeBloccato) {
       alert("❌ La fotocamera è bloccata dalla pagina che contiene l'app.\nApri il link diretto dell'app in Chrome.");
