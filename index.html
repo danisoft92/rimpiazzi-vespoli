@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gestione Rimpiazzi</title>
+
+  <!-- librerie -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8" type="text/javascript"></script>
+  <script src="https://unpkg.com/quagga@0.12.1/dist/quagga.min.js"></script>
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      font-family: 'Segoe UI', sans-serif;
+      background-color: #f2f2f2;
+      font-size: 40px;
+    }
+
+    body { padding: 15px; }
+    h2 { font-size: 40px; margin-bottom: 15px; }
+
+    #selezioneSedeOverlay {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.6);
+      z-index: 9999;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #popupSede {
+      background: white; padding: 25px; border-radius: 12px; text-align: center;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.3); width: 600px;
+    }
+    #popupSede h3 { margin-bottom: 20px; font-size: 40px; }
+    #popupSede button {
+      width: 480px; padding: 14px; margin-top: 10px; font-size: 40px;
+      border-radius: 8px; border: none; color: white; background-color: #007bff;
+    }
+    #popupSede button:hover { background-color: #0056b3; }
+
+    input, button {
+      width: 100%;
+      font-size: 50px;
+      padding: 12px;
+      margin-top: 12px;
+      box-sizing: border-box;
+      border-radius: 8px;
+    }
+    button { background-color: #007bff; color: white; border: none; }
+    button:hover { background-color: #0056b3; }
+
+    .card {
+      background: white; border-radius: 12px; padding: 18px;
+      box-shadow: 0 3px 6px rgba(0,0,0,0.1); margin-top: 20px;
+    }
+
+    .giacenza { padding: 8px; margin: 5px 0; border-radius: 8px; color: white; font-weight: bold; }
+    .verde { background-color: #28a745; }
+    .giallo { background-color: #ffc107; color: #333; }
+    .rosso { background-color: #dc3545; }
+
+    .qta-box { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    .qta-box button { width: 100px; height: 100px; font-size: 80px; padding: 0; }
+
+    #reader { margin-top: 15px; width: 100%; }
+
+    /* info magazzino */
+    #infoMagazzino {
+      display: inline-flex; align-items: center; gap: 8px; font-weight: bold;
+      margin-bottom: 10px; flex-wrap: nowrap; white-space: nowrap;
+    }
+    #infoMagazzino span { font-weight: bold; }
+    #cambiaBtn {
+      font-size: 28px; padding: 6px 10px; border-radius: 6px; border: none;
+      background-color: #007bff; color: white; cursor: pointer; white-space: nowrap;
+    }
+    #cambiaBtn:hover { background-color: #0056b3; }
+
+    /* popup sopra, video sotto; nascondi video quando overlay aperto */
+    #reader { position: relative; z-index: 1; }
+    #selezioneSedeOverlay { z-index: 9999; }
+    body.overlay-open #reader { display: none; }
+  </style>
+</head>
+<body background="white">
+<center>
+  <img src="https://www.vespoligiocattoli.it/skin/logo-vespoli.png" width="250px" height="150px"/><br/>
+  <h1> Gestione Rimpiazzi </h1>
+</center>
+
+<div id="selezioneSedeOverlay" style="display: none;">
+  <div id="popupSede">
+    <h3>Seleziona il tuo punto vendita</h3>
+    <button onclick="selezionaSede(3)">🏬 Epomeo</button>
+    <button onclick="selezionaSede(2)">🏬 Vomero</button>
+  </div>
+</div>
+
+<div id="infoMagazzino">
+  📍 Magazzino selezionato:
+  <span id="nomeSede">—</span>
+  <button id="cambiaBtn" onclick="cambiaSede()">🔁 Cambia</button>
+</div>
+
+<h2>Scansione Articolo</h2>
+
+<input type="text" id="barcode" placeholder="Inserisci o scansiona barcode" />
+<button onclick="cerca()">🔍 Cerca</button>
+<button onclick="avviaScanner()">📷 Scansiona con fotocamera</button>
+<div id="info" style="margin-top: 15px; font-weight: bold; color: #007bff;"></div>
+
+<div id="reader"></div>
+
+<div id="scheda" class="card" style="display:none;">
+  <p><strong>📦 Articolo:</strong> <span id="descrizione"></span></p>
+  <p><strong>💰 Prezzo:</strong> € <span id="prezzo"></span></p>
+
+  <div id="giacenze">
+    <p class="giacenza" id="g1">Deposito   : -</p>
+    <p class="giacenza" id="g2">Vomero     : -</p>
+    <p class="giacenza" id="g3">Epomeo     : -</p>
+  </div>
+
+  <div class="qta-box">
+    <button onclick="modificaQuantita(-1)">−</button>
+    <input id="qta" type="number" min="1" value="1" style="text-align:center; width:250px; font-size:80px;" />
+    <button onclick="modificaQuantita(1)">+</button>
+  </div>
+
+  <button onclick="conferma()">✅ Conferma Rimpiazzo</button>
+</div>
+
+<div>
+  <p> Copyright 2025 | Soft 2000 Srl </p>
+</div>
+
+<script>
+  /* ===== CONFIGURAZIONE PAGINA ESTERNA =====
+     Quando la pagina è ospitata fuori da Apps Script, le chiamate google.script.run
+     vengono inviate all'URL /exec della web app. Dentro Apps Script non cambia nulla. */
+  const API_URL = "INCOLLA_QUI_URL_EXEC";   // es. https://script.google.com/macros/s/XXXX/exec
+  const API_KEY = "";                        // uguale alla proprietà script API_KEY (facoltativa)
+
+  (function () {
+    if (window.google && google.script && google.script.run) return; // siamo in Apps Script
+    function crea(ok, ko) {
+      return new Proxy({}, {
+        get(_, nome) {
+          if (nome === "withSuccessHandler") return f => crea(f, ko);
+          if (nome === "withFailureHandler") return f => crea(ok, f);
+          return (...args) => {
+            const errore = (e) => { if (ko) ko(e); else alert("❌ Errore: " + e.message); };
+            fetch(API_URL, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
+              body: JSON.stringify({ key: API_KEY, fn: nome, args: args })
+            })
+            .then(r => r.json())
+            .then(j => { if (j.ok) { if (ok) ok(j.result); } else errore(new Error(j.error)); })
+            .catch(e => errore(new Error("connessione al server non riuscita (" + e.message + ")")));
+          };
+        }
+      });
+    }
+    window.google = window.google || {};
+    window.google.script = { run: crea(null, null) };
+  })();
+</script>
+<script>
+  /* ----------------- GLOBALI ----------------- */
+  let reader = null;      // html5-qrcode instance
+  let nativeStop = null;  // stop stream per BarcodeDetector
+  let legacyInput = null; // input file per iOS 12
+  let quaggaRunning = false; // stato Quagga live
+  const VALID_SEDI = new Set(["2","3"]); // Vomero=2, Epomeo=3
+  // Forza la modalità "scatta foto e decodifica" su tutti gli iOS (consigliato)
+const FORCE_IOS_PHOTO = true;
+// Modalità foto su TUTTI i dispositivi solo quando la pagina gira dentro Apps Script
+// (che blocca la fotocamera live). Ospitata fuori, Android/PC usano la scansione live.
+const FORCE_PHOTO_ALL = /googleusercontent\.com$/.test(location.hostname);
+
+
+  function safeCall(p) {
+    try {
+      const r = typeof p === "function" ? p() : p;
+      if (r && typeof r.then === "function") return r.catch(()=>{});
+      return r;
+    } catch(_) {}
+  }
+
+  async function stopScanner() {
+    try {
+      stopQuaggaLive(); // 👈 stop Quagga se attivo
+      if (nativeStop) { nativeStop(); nativeStop = null; }
+      if (reader && typeof reader.stop === "function") {
+        const r = reader.stop();
+        if (r && typeof r.catch === "function") await r.catch(()=>{});
+      }
+      if (reader && typeof reader.clear === "function") safeCall(() => reader.clear());
+    } catch(_) {}
+    reader = null;
+  }
+
+  /* ----------------- iOS 12 FALLBACK (foto) ----------------- */
+  function getiOSVersion() {
+    const m = navigator.userAgent.match(/OS (\d+)_/);
+    return m ? parseInt(m[1], 10) : null;
+  }
+  function isOldIOS() {
+    const v = getiOSVersion();
+    return /iPhone|iPad|iPod/.test(navigator.userAgent) && v !== null && v <= 12;
+  }
+  function ensureLegacyInput() {
+    if (legacyInput) return legacyInput;
+    legacyInput = document.createElement("input");
+    legacyInput.type = "file";
+    legacyInput.accept = "image/jpeg,image/png"; // niente HEIC
+    legacyInput.capture = "environment";         // posteriore
+    legacyInput.style.display = "none";
+    legacyInput.id = "legacyCaptureInput";
+    document.body.appendChild(legacyInput);
+    return legacyInput;
+  }
+  function fileToImage(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Immagine non valida"));
+        img.src = fr.result;
+      };
+      fr.onerror = () => reject(new Error("Errore lettura file"));
+      fr.readAsDataURL(file);
+    });
+  }
+  // pre-processing canvas (resize/rotate/contrast)
+  function drawPreprocessed(img, angleDeg = 0, targetMax = 1600) {
+    const rad = angleDeg * Math.PI / 180;
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    const scale = Math.min(1, targetMax / Math.max(srcW, srcH));
+    const w0 = Math.round(srcW * scale);
+    const h0 = Math.round(srcH * scale);
+    const sin = Math.abs(Math.sin(rad));
+    const cos = Math.abs(Math.cos(rad));
+    const w = Math.round(w0 * cos + h0 * sin);
+    const h = Math.round(w0 * sin + h0 * cos);
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = w; canvas.height = h;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+    ctx.translate(w/2, h/2); ctx.rotate(rad);
+    ctx.drawImage(img, -w0/2, -h0/2, w0, h0);
+    ctx.setTransform(1,0,0,1,0,0);
+    try {
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+      const contrast = 1.25; const intercept = 128 * (1 - contrast);
+      for (let i = 0; i < data.length; i += 4) {
+        data[i]   = Math.max(0, Math.min(255, data[i]   * contrast + intercept));
+        data[i+1] = Math.max(0, Math.min(255, data[i+1] * contrast + intercept));
+        data[i+2] = Math.max(0, Math.min(255, data[i+2] * contrast + intercept));
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch {}
+    return canvas;
+  }
+  /* ----------------- CONTROLLO CODICI ----------------- */
+  const FORMATI_NATIVI = ["ean_13","ean_8","upc_a","upc_e","code_128","code_39"];
+
+  // Pulisce il codice letto: toglie spazi e caratteri di controllo, NON aggiunge zeri
+  // (le varianti con/senza zeri le prova il server)
+  function normalizzaCodice(raw) {
+    return String(raw || "").replace(/[\s\u0000-\u001f]/g, "");
+  }
+
+  // Verifica la cifra di controllo di EAN-8, UPC-A, EAN-13, GTIN-14
+  function checksumGtinOk(code) {
+    if (!/^\d+$/.test(code) || [8, 12, 13, 14].indexOf(code.length) < 0) return false;
+    const cifre = code.split("").map(Number);
+    const controllo = cifre.pop();
+    let somma = 0;
+    cifre.reverse().forEach((c, i) => { somma += c * (i % 2 === 0 ? 3 : 1); });
+    return (10 - (somma % 10)) % 10 === controllo;
+  }
+
+  // Accetta il codice solo se coerente col formato (EAN/UPC: cifra di controllo corretta)
+  function codiceAccettabile(code, formato) {
+    if (!code) return false;
+    const f = String(formato || "").toLowerCase().replace(/-/g, "_");
+    if (/ean_13|ean_8|upc_a|ean13|ean8|upca/.test(f)) return checksumGtinOk(code);
+    if (!f && /^\d+$/.test(code) && [8, 12, 13].indexOf(code.length) >= 0) return checksumGtinOk(code);
+    return true; // CODE_128 ha già un controllo interno; UPC-E e altri accettati
+  }
+
+  /* ----------------- DECODIFICA DA FOTO ----------------- */
+  let diagnostica = [];   // cosa ha visto ogni lettore (mostrato se la lettura fallisce)
+  let codiceIncerto = ""; // miglior codice letto ma non confermato
+  // Crea più "ritagli" ingranditi della foto: aiuta molto con fotocamere vecchie
+  // o quando il codice è piccolo nell'inquadratura
+  function creaVarianti(img) {
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    const ritagli = [
+      [0, 0, 1, 1],           // foto intera
+      [0.2, 0.2, 0.6, 0.6],   // centro
+      [0.05, 0.3, 0.9, 0.4],  // striscia orizzontale centrale
+      [0.3, 0.05, 0.4, 0.9]   // striscia verticale (codice girato)
+    ];
+    return ritagli.map(([x, y, w, h]) => {
+      const sw = Math.max(1, Math.round(W * w)), sh = Math.max(1, Math.round(H * h));
+      const scala = Math.min(2.5, 1600 / Math.max(sw, sh));
+      const c = document.createElement("canvas");
+      c.width = Math.round(sw * scala); c.height = Math.round(sh * scala);
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, Math.round(W * x), Math.round(H * y), sw, sh, 0, 0, c.width, c.height);
+      return c;
+    });
+  }
+
+  // 1° tentativo: lettore nativo di Chrome Android (il più affidabile)
+  async function decodificaNativa(canvases) {
+    if (!(await supportsNativeBarcode())) { diagnostica.push("Nativo: non disponibile"); return null; }
+    let det;
+    try { det = new BarcodeDetector({ formats: FORMATI_NATIVI }); }
+    catch (e) { diagnostica.push("Nativo: errore " + e.message); return null; }
+    const scartati = [];
+    for (const c of canvases) {
+      try {
+        const codes = await det.detect(c);
+        for (const b of (codes || [])) {
+          const code = normalizzaCodice(b.rawValue);
+          if (codiceAccettabile(code, b.format)) return code;
+          scartati.push(code);
+        }
+      } catch (e) { diagnostica.push("Nativo: errore " + e.message); return null; }
+    }
+    diagnostica.push("Nativo: " + (scartati.length ? "scartati " + scartati.join(",") : "nessun codice"));
+    if (scartati.length && !codiceIncerto) codiceIncerto = scartati[0];
+    return null;
+  }
+
+  // 2° tentativo: ZXing (html5-qrcode)
+  function getReaderFoto() {
+    let el = document.getElementById("readerFoto");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "readerFoto";
+      el.style.cssText = "position:fixed;left:-10000px;top:0;width:600px;height:600px;";
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+  async function decodificaZxing(canvases) {
+    if (!window.Html5Qrcode) { diagnostica.push("ZXing: libreria non caricata"); return null; }
+    getReaderFoto();
+    const scartati = [];
+    const qr = new Html5Qrcode("readerFoto", {
+      verbose: false,
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.UPC_A,  Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39
+      ]
+    });
+    try {
+      for (const c of canvases) {
+        try {
+          const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+          if (!blob) continue;
+          const file = new File([blob], "foto.jpg", { type: "image/jpeg" });
+          const res = await qr.scanFileV2(file, false);
+          const code = normalizzaCodice(res.decodedText);
+          const fmt = res.result && res.result.format && res.result.format.formatName;
+          if (codiceAccettabile(code, fmt)) return code;
+          scartati.push(code + " " + (fmt || ""));
+          if (!codiceIncerto) codiceIncerto = code;
+        } catch (_) {}
+      }
+    } finally {
+      try { qr.clear(); } catch (_) {}
+    }
+    diagnostica.push("ZXing: " + (scartati.length ? "scartati " + scartati.join(",") : "nessun codice"));
+    return null;
+  }
+
+  // 3° tentativo: Quagga (meno preciso) -> servono 2 letture uguali
+  function quaggaSingolo(canvas) {
+    return new Promise((resolve, reject) => {
+      Quagga.decodeSingle({
+        src: canvas.toDataURL("image/jpeg", 0.9),
+        numOfWorkers: 0,
+        locate: true,
+        inputStream: { size: Math.min(1600, Math.max(canvas.width, canvas.height)), singleChannel: false },
+        locator: { patchSize: "medium", halfSample: false },
+        decoder: { readers: ["ean_reader", "ean_8_reader", "upc_reader", "code_128_reader"] }
+      }, (result) => {
+        if (result && result.codeResult && result.codeResult.code) resolve(result.codeResult);
+        else reject(new Error("no result"));
+      });
+    });
+  }
+  async function decodificaQuagga(canvases) {
+    if (!window.Quagga) { diagnostica.push("Quagga: libreria non caricata"); return null; }
+    const conteggi = {};
+    const scartati = [];
+    for (const c of canvases) {
+      for (const angolo of [0, 90]) {
+        try {
+          const src = drawPreprocessed(c, angolo, 1600);
+          const r = await quaggaSingolo(src);
+          const code = normalizzaCodice(r.code);
+          if (!codiceAccettabile(code, r.format)) { scartati.push(code); continue; }
+          conteggi[code] = (conteggi[code] || 0) + 1;
+          if (conteggi[code] >= 2) return code;
+        } catch (_) {}
+      }
+    }
+    const letti = Object.keys(conteggi);
+    if (letti.length && !codiceIncerto) codiceIncerto = letti[0]; // 1 sola lettura valida
+    diagnostica.push("Quagga: " + (letti.length ? "letto 1 volta " + letti.join(",") : "nessuno")
+                     + (scartati.length ? ", scartati " + scartati.join(",") : ""));
+    return null;
+  }
+
+  async function decodificaFoto(file) {
+    diagnostica = []; codiceIncerto = "";
+    const img = await fileToImage(file);
+    diagnostica.push("Foto " + (img.naturalWidth || img.width) + "x" + (img.naturalHeight || img.height));
+    const varianti = creaVarianti(img);
+    return (await decodificaNativa(varianti))
+        || (await decodificaZxing(varianti))
+        || (await decodificaQuagga(varianti));
+  }
+
+  /* ----------------- BarcodeDetector nativo (iOS 16+) ----------------- */
+  async function supportsNativeBarcode() {
+    try {
+      if (!("BarcodeDetector" in window)) return false;
+      if (typeof BarcodeDetector.getSupportedFormats !== "function") return true;
+      const fmts = await BarcodeDetector.getSupportedFormats();
+      return FORMATI_NATIVI.some(f => fmts.includes(f));
+    } catch { return false; }
+  }
+  async function startNativeBarcode(onDecoded) {
+    if (!(await supportsNativeBarcode())) return false;
+
+    const container = document.getElementById("reader");
+    container.innerHTML = "";
+
+    const video = document.createElement("video");
+    video.setAttribute("playsinline", "");
+    video.muted = true; video.autoplay = true;
+    video.style.width = "100%"; video.style.maxWidth = "480px";
+    container.appendChild(video);
+
+    async function getStream() {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { exact: "environment" },
+            width: { ideal: 1920 }, height: { ideal: 1080 },
+            advanced: [{ focusMode: "continuous" }]
+          },
+          audio: false
+        });
+      } catch {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false
+        });
+      }
+    }
+
+    const stream = await getStream();
+    video.srcObject = stream;
+    await video.play();
+
+    const detector = new BarcodeDetector({
+      formats: FORMATI_NATIVI
+    });
+
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      try { stream.getTracks().forEach(t => t.stop()); } catch {}
+      container.innerHTML = "";
+    };
+    nativeStop = stop;
+
+    (function tick() {
+      if (stopped) return;
+      detector.detect(video).then(codes => {
+        if (codes && codes.length) {
+          const barcode = normalizzaCodice(codes[0].rawValue);
+          if (!codiceAccettabile(barcode, codes[0].format)) { requestAnimationFrame(tick); return; }
+          stop(); nativeStop = null;
+          onDecoded(barcode);
+          return;
+        }
+        requestAnimationFrame(tick);
+      }).catch(() => requestAnimationFrame(tick));
+    })();
+
+    return true;
+  }
+
+  /* ----------------- Quagga LIVE (iOS 16/17/18) ----------------- */
+  function startQuaggaLive(onDecoded) {
+    return new Promise((resolve, reject) => {
+      if (!window.Quagga) return reject(new Error("Quagga non presente"));
+
+      const target = document.getElementById("reader");
+      target.innerHTML = "";
+
+      const config = {
+        inputStream: {
+          name: "Live",
+          type: "LiveStream",
+          target: target,
+          constraints: {
+            facingMode: "environment",
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        },
+        locator: { patchSize: "medium", halfSample: true },
+        decoder: {
+          readers: [
+            "ean_reader","ean_8_reader","upc_reader","upc_e_reader","code_128_reader","code_39_reader"
+          ]
+        },
+        locate: true,
+        frequency: 10
+      };
+
+      Quagga.init(config, (err) => {
+        if (err) return reject(err);
+        try {
+          Quagga.start();
+          quaggaRunning = true;
+
+          const onDetected = (result) => {
+            if (!result || !result.codeResult || !result.codeResult.code) return;
+            const barcode = normalizzaCodice(result.codeResult.code);
+            if (!codiceAccettabile(barcode, result.codeResult.format)) return;
+            try { Quagga.offDetected(onDetected); } catch {}
+            try { Quagga.stop(); } catch {}
+            quaggaRunning = false;
+            target.innerHTML = "";
+            onDecoded(barcode);
+          };
+
+          Quagga.onDetected(onDetected);
+          resolve(true);
+        } catch (e) {
+          try { Quagga.stop(); } catch {}
+          quaggaRunning = false;
+          reject(e);
+        }
+      });
+    });
+  }
+  function stopQuaggaLive() {
+    try {
+      if (quaggaRunning && window.Quagga) {
+        Quagga.stop();
+        quaggaRunning = false;
+      }
+    } catch {}
+  }
+
+  /* ----------------- SEDE ----------------- */
+  function aggiornaVisualizzazioneSede() {
+    const sede = localStorage.getItem("magazzino");
+    let nome = "—";
+    if (sede === "3") nome = "Epomeo";
+    else if (sede === "2") nome = "Vomero";
+    document.getElementById("nomeSede").textContent = nome;
+  }
+  function mostraPopupSede() {
+    stopScanner();
+    document.body.classList.add("overlay-open");
+    document.getElementById("selezioneSedeOverlay").style.display = "flex";
+    const overlay = document.getElementById("selezioneSedeOverlay");
+    overlay.querySelectorAll("button").forEach(el => {
+      el.disabled = false; el.style.opacity = ""; el.style.pointerEvents = "auto";
+    });
+  }
+  function cambiaSede() {
+    localStorage.removeItem("magazzino");
+    localStorage.removeItem("selezioneSedeCompletata");
+    mostraPopupSede();
+  }
+  function selezionaSede(magazzino) {
+    localStorage.setItem("magazzino", String(magazzino));
+    localStorage.setItem("selezioneSedeCompletata", "1");
+    document.getElementById("selezioneSedeOverlay").style.display = "none";
+    document.body.classList.remove("overlay-open");
+    aggiornaVisualizzazioneSede();
+  }
+  function verificaSedeAllAvvio() {
+    const sede = localStorage.getItem("magazzino");
+    const firstDone = localStorage.getItem("selezioneSedeCompletata") === "1";
+    if (!firstDone) {
+      localStorage.removeItem("magazzino");
+      mostraPopupSede();
+      return;
+    }
+    if (!VALID_SEDI.has(sede)) {
+      localStorage.removeItem("magazzino");
+      localStorage.removeItem("selezioneSedeCompletata");
+      mostraPopupSede();
+      return;
+    }
+    aggiornaVisualizzazioneSede();
+  }
+
+  /* ----------------- DATI ARTICOLO ----------------- */
+  function cerca() {
+    const barcode = document.getElementById("barcode").value.trim();
+    if (!barcode) { alert("Inserisci un barcode."); return; }
+
+    const infoDiv = document.getElementById("info");
+    infoDiv.style.display = "block";
+    infoDiv.textContent = "📡 Lettura in corso...";
+
+    document.getElementById("giacenze").style.display = "none";
+
+    google.script.run.withSuccessHandler(function(dati) {
+      if (!dati.trovato) { infoDiv.textContent = "❌ Articolo non trovato (" + barcode + ")."; return; }
+      if (dati.barcode) document.getElementById("barcode").value = dati.barcode;
+      document.getElementById("descrizione").textContent = dati.nome;
+      document.getElementById("prezzo").textContent = parseFloat(dati.prezzo).toFixed(2);
+      aggiornaGiacenza("g1", dati.giacenze[1]);
+      aggiornaGiacenza("g2", dati.giacenze[2]);
+      aggiornaGiacenza("g3", dati.giacenze[3]);
+      document.getElementById("scheda").style.display = "block";
+      document.getElementById("giacenze").style.display = "block";
+      infoDiv.textContent = "";
+    }).getProductInfo(barcode);
+  }
+  function aggiornaGiacenza(id, val) {
+    const el = document.getElementById(id);
+    val = parseInt(val || "0");
+    let nome = "";
+    if (id === "g1") nome = "Deposito ";
+    else if (id === "g2") nome = "Vomero ";
+    else if (id === "g3") nome = "Epomeo ";
+    el.textContent = `${nome}: ${val}`;
+    el.className = "giacenza " + (val == 0 ? "rosso" : val < 5 ? "giallo" : "verde");
+  }
+  function modificaQuantita(delta) {
+    const campo = document.getElementById("qta");
+    let valore = parseInt(campo.value) || 1;
+    valore = Math.max(1, valore + delta);
+    campo.value = valore;
+  }
+  function conferma() {
+    const barcode = document.getElementById("barcode").value;
+    const quantita = document.getElementById("qta").value;
+    const magazzino = localStorage.getItem("magazzino");
+    if (!barcode || !quantita || !magazzino) {
+      alert("❗ Dati mancanti. Verifica barcode, quantità o sede.");
+      return;
+    }
+    google.script.run
+      .withSuccessHandler(() => {
+        alert("✅ Rimpiazzo registrato correttamente!");
+        document.getElementById("qta").value = "1";
+        document.getElementById("scheda").style.display = "none";
+        document.getElementById("barcode").value = "";
+      })
+      .withFailureHandler(err => {
+        alert("❌ Errore durante l'inserimento:\n" + err.message);
+      })
+      .inviaRimpiazzo(barcode, quantita, magazzino);
+  }
+
+  /* ----------------- SCANNER (iOS12 foto • iOS>=16 Quagga→Detector→html5 • altri html5) ----------------- */
+async function avviaScanner() {
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  // --- Percorso FOTO: iOS e, con FORCE_PHOTO_ALL, anche Android/PC ---
+  // (Apps Script blocca la fotocamera "live" nel suo iframe: la foto invece funziona)
+  if (FORCE_PHOTO_ALL || (isIOS && (isOldIOS() || FORCE_IOS_PHOTO))) {
+    const input = ensureLegacyInput();
+    input.value = "";
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+
+      const infoDiv = document.getElementById("info");
+      if (infoDiv) { infoDiv.style.display = "block"; infoDiv.textContent = "🔎 Decodifica in corso..."; }
+
+      try {
+        const barcode = await decodificaFoto(file);
+        if (!barcode) {
+          if (codiceIncerto) {
+            document.getElementById("barcode").value = codiceIncerto;
+            alert("⚠️ Codice letto ma non sicuro: " + codiceIncerto +
+                  "\nControlla che corrisponda all'etichetta, correggilo se serve e premi 🔍 Cerca.");
+            return;
+          }
+          throw new Error("no decode");
+        }
+        document.getElementById("barcode").value = barcode;
+
+        // avvia SOLO la ricerca (niente focus/select)
+        setTimeout(() => { if (typeof cerca === "function") cerca(); }, 100);
+
+        // pulizia eventuale preview
+        document.getElementById("reader").innerHTML = "";
+      } catch (e) {
+        alert("❌ Non riesco a leggere il codice dalla foto. Riprova con più luce, codice centrato e a fuoco." +
+              "\n\n[" + diagnostica.join(" | ") + (e && e.message && e.message !== "no decode" ? " | " + e.message : "") + "]");
+      } finally {
+        if (infoDiv) infoDiv.textContent = "";
+      }
+    };
+
+    // Apri direttamente la fotocamera posteriore nativa
+    input.click();
+    return;
+  }
+
+  // --- Altri dispositivi (Android/desktop): live con html5-qrcode ---
+  await stopScanner();
+  const creaReaderLive = () => new Html5Qrcode("reader", {
+    formatsToSupport: [
+      Html5QrcodeSupportedFormats.EAN_13,
+      Html5QrcodeSupportedFormats.EAN_8,
+      Html5QrcodeSupportedFormats.UPC_A,
+      Html5QrcodeSupportedFormats.UPC_E,
+      Html5QrcodeSupportedFormats.CODE_128,
+      Html5QrcodeSupportedFormats.CODE_39
+    ]
+  });
+  reader = creaReaderLive();
+
+  let giaLetto = false; // evita doppie ricerche se arrivano due letture di fila
+  const onSuccess = (decodedText, decodedResult) => {
+    if (giaLetto) return;
+    const barcode = normalizzaCodice(decodedText);
+    const fmt = decodedResult && decodedResult.result && decodedResult.result.format
+                && decodedResult.result.format.formatName;
+    if (!codiceAccettabile(barcode, fmt)) return; // lettura dubbia: continua a scansionare
+    giaLetto = true;
+    document.getElementById("barcode").value = barcode;
+
+    stopScanner();
+    document.getElementById("reader").innerHTML = "";
+
+    // solo ricerca automatica
+    setTimeout(() => { if (typeof cerca === "function") cerca(); }, 50);
+  };
+
+  const config = {
+    fps: 15,
+    rememberLastUsedCamera: true,
+    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+    aspectRatio: 1.7778,
+    // riquadro largo e basso, adatto ai codici a barre
+    qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.max(80, Math.floor(h * 0.45)) })
+  };
+
+  try {
+    // scegli esplicitamente posteriore
+    try { const t = await navigator.mediaDevices.getUserMedia({ video: true }); t.getTracks().forEach(x=>x.stop()); } catch(_){}
+    const devices = await Html5Qrcode.getCameras();
+    let backCam = devices && devices.find(d => (d.label || "").toLowerCase().match(/back|rear|environment/));
+    // risoluzione alta + messa a fuoco continua: aiuta con etichette stampate male
+    const camSel = backCam ? { deviceId: { exact: backCam.id } } : { facingMode: "environment" };
+    const configAlta = Object.assign({}, config, {
+      videoConstraints: Object.assign({}, camSel, {
+        width: { ideal: 1920 }, height: { ideal: 1080 },
+        advanced: [{ focusMode: "continuous" }]
+      })
+    });
+    try {
+      await reader.start(backCam ? backCam.id : { facingMode: "environment" }, configAlta, onSuccess, ()=>{});
+    } catch (eAlta) {
+      if (eAlta && eAlta.name === "NotAllowedError") throw eAlta;
+      // la fotocamera non accetta l'alta risoluzione: riprova con le impostazioni base
+      await stopScanner();
+      reader = creaReaderLive();
+      await reader.start(backCam ? backCam.id : { facingMode: "environment" }, config, onSuccess, ()=>{});
+    }
+  } catch (err) {
+    console.error("Errore apertura fotocamera:", err);
+    const nome = (err && err.name) || "";
+    const msg  = (err && err.message) || String(err);
+
+    // Verifica se la fotocamera è bloccata dalla pagina che contiene l'app (iframe)
+    let iframeBloccato = false;
+    try {
+      const pp = document.permissionsPolicy || document.featurePolicy;
+      if (pp && typeof pp.allowsFeature === "function") iframeBloccato = !pp.allowsFeature("camera");
+    } catch (_) {}
+
+    if (iframeBloccato) {
+      alert("❌ La fotocamera è bloccata dalla pagina che contiene l'app.\nApri il link diretto dell'app in Chrome.");
+    } else if (nome === "NotAllowedError" || msg.includes("denied") || msg.includes("Permission")) {
+      alert("⚠️ Accesso fotocamera negato.\n\n" +
+            "1) Apri il link in Chrome (non da WhatsApp/Telegram/Gmail)\n" +
+            "2) Lucchetto accanto all'indirizzo → Autorizzazioni → Fotocamera → Consenti\n" +
+            "3) Impostazioni Android → App → Chrome → Autorizzazioni → Fotocamera\n\n" +
+            "Dettaglio: " + nome + " - " + msg);
+    } else if (location.protocol !== "https:") {
+      alert("❌ Serve HTTPS per usare la fotocamera.");
+    } else if (nome === "NotReadableError" || msg.includes("Another")) {
+      alert("❌ La fotocamera è occupata da un'altra app. Chiudi le altre app e riprova.");
+    } else if (nome === "NotFoundError" || nome === "OverconstrainedError") {
+      alert("❌ Nessuna fotocamera posteriore trovata su questo dispositivo.");
+    } else {
+      alert("❌ Errore apertura fotocamera: " + nome + " - " + msg);
+    }
+  }
+}
+
+
+  /* ----------------- LICENZA & BOOTSTRAP ----------------- */
+  function gestisciLicenzaFrontend(info) {
+    console.log("Licenza info:", info);
+    let divMsg = document.getElementById("messaggioLicenza");
+    if (!divMsg) {
+      divMsg = document.createElement("div");
+      divMsg.id = "messaggioLicenza";
+      divMsg.style = "margin-bottom:16px; font-size:28px; text-align:center;";
+      const container = document.querySelector(".container") || document.body;
+      container.insertBefore(divMsg, container.firstChild);
+    }
+    if (info.status === "expired" || info.status === "error") {
+      divMsg.innerHTML = `<span style="color:#c00; font-weight:bold;">⛔ Programma non attivo</span>`;
+      const overlay = document.getElementById("selezioneSedeOverlay");
+      document.querySelectorAll("button, input").forEach(el => {
+        if (overlay && overlay.contains(el)) return; // non bloccare popup sede
+        el.disabled = true; el.style.opacity = "0.6"; el.style.pointerEvents = "none";
+      });
+      // ri-abilita esplicitamente i bottoni del popup
+      overlay.querySelectorAll("button").forEach(el => {
+        el.disabled = false; el.style.opacity = ""; el.style.pointerEvents = "auto";
+      });
+    } else {
+      divMsg.innerHTML = "";
+      document.querySelectorAll("button, input").forEach(el => {
+        el.disabled = false; el.style.opacity = ""; el.style.pointerEvents = "";
+      });
+    }
+  }
+
+  // Hook popup + licenza
+  window.addEventListener("DOMContentLoaded", function () {
+    const overlay = document.getElementById("selezioneSedeOverlay");
+    if (overlay) {
+      const btns = overlay.querySelectorAll("button");
+      btns.forEach(btn => {
+        if (btn.textContent.includes("Epomeo")) btn.addEventListener("click", () => selezionaSede(3));
+        if (btn.textContent.includes("Vomero")) btn.addEventListener("click", () => selezionaSede(2));
+      });
+    }
+    google.script.run.withSuccessHandler(gestisciLicenzaFrontend).verificaLicenzaPerFrontend();
+  });
+
+  // Avvio: PRIMA chiedi la sede, poi etichetta
+  window.onload = function () {
+    verificaSedeAllAvvio();
+  };
+</script>
+</body>
+</html>
