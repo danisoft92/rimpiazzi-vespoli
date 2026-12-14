@@ -2,7 +2,8 @@
 <html>
 <head>
   <base target="_top">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- larghezza fissa 980px: stessa resa grafica della versione in Apps Script -->
+  <meta name="viewport" content="width=980">
   <title>Gestione Rimpiazzi</title>
 
   <!-- librerie -->
@@ -139,7 +140,7 @@
   /* ===== CONFIGURAZIONE PAGINA ESTERNA =====
      Quando la pagina è ospitata fuori da Apps Script, le chiamate google.script.run
      vengono inviate all'URL /exec della web app. Dentro Apps Script non cambia nulla. */
-  const API_URL = "https://script.google.com/macros/s/AKfycbxDSpN8ynaYO6GpO9eFGdunQhuc4ou726mdqqDNDzM6V2DJBZO8O1DFTb8ZjZ4JSiW0/exec";   // es. https://script.google.com/macros/s/XXXX/exec
+ const API_URL = "https://script.google.com/macros/s/AKfycbxDSpN8ynaYO6GpO9eFGdunQhuc4ou726mdqqDNDzM6V2DJBZO8O1DFTb8ZjZ4JSiW0/exec";   // es. https://script.google.com/macros/s/XXXX/exec
   const API_KEY = "RimVesSoft26.";                        // uguale alla proprietà script API_KEY (facoltativa)
 
   (function () {
